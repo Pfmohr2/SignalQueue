@@ -1,0 +1,349 @@
+// Prisma schema for SignalQueue
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User and access control models
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  role      UserRole
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  labMemberships    LabMember[]
+  createdOrders     Order[]              @relation("CreatedOrders")
+  assignedOrders    Order[]              @relation("AssignedOrders")
+  assignedTasks     Task[]               @relation("AssignedTasks")
+  comments          Comment[]
+  subscriptions     OrderSubscription[]
+  auditLogs         AuditLog[]
+  notifications     Notification[]
+  labManagerOf      Lab[]                @relation("LabManagers")
+}
+
+enum UserRole {
+  USER
+  LAB_MANAGER
+  LAB_GOVERNANCE
+  ADMIN
+}
+
+model Lab {
+  id            String   @id @default(cuid())
+  name          String
+  businessUnit  String
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  members         LabMember[]
+  serviceOfferings ServiceOffering[]
+  managers        User[]            @relation("LabManagers")
+  taskTypes       TaskType[]
+}
+
+model LabMember {
+  id     String @id @default(cuid())
+  userId String
+  labId  String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lab  Lab  @relation(fields: [labId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, labId])
+}
+
+// Service catalog models
+model ServiceOffering {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  labId           String
+  availableInRequestEntry Boolean @default(true)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  lab             Lab                    @relation(fields: [labId], references: [id])
+  customFields    CustomField[]
+  requiredTasks   ServiceTaskTemplate[]
+  orders          Order[]
+}
+
+model CustomField {
+  id              String            @id @default(cuid())
+  serviceId       String
+  label           String
+  fieldType       CustomFieldType
+  required        Boolean           @default(false)
+  displayOrder    Int
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  // Relations
+  service         ServiceOffering   @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  options         CustomFieldOption[]
+  orderValues     OrderCustomFieldValue[]
+}
+
+enum CustomFieldType {
+  TEXT
+  NUMBER
+  DATE
+  DATETIME
+  DROPDOWN
+}
+
+model CustomFieldOption {
+  id          String @id @default(cuid())
+  fieldId     String
+  value       String
+  displayOrder Int
+
+  field       CustomField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+}
+
+model ServiceTaskTemplate {
+  id          String  @id @default(cuid())
+  serviceId   String
+  taskTypeId  String
+  required    Boolean @default(true)
+  displayOrder Int
+
+  service     ServiceOffering @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  taskType    TaskType        @relation(fields: [taskTypeId], references: [id])
+}
+
+// Master data models
+model Project {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  orders      Order[]
+}
+
+model StudyType {
+  id          String   @id @default(cuid())
+  name        String
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  orders      Order[]
+}
+
+model TaskType {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  labId       String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  lab         Lab?                    @relation(fields: [labId], references: [id])
+  serviceTemplates ServiceTaskTemplate[]
+  tasks       Task[]
+}
+
+// Order models
+model Order {
+  id              String      @id @default(cuid())
+  orderNumber     String      @unique
+  serviceId       String
+  createdById     String
+  assignedToId    String?
+  projectId       String?
+  studyTypeId     String?
+  status          OrderStatus @default(WAITING_FOR_SAMPLES)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // Relations
+  service         ServiceOffering         @relation(fields: [serviceId], references: [id])
+  createdBy       User                    @relation("CreatedOrders", fields: [createdById], references: [id])
+  assignedTo      User?                   @relation("AssignedOrders", fields: [assignedToId], references: [id])
+  project         Project?                @relation(fields: [projectId], references: [id])
+  studyType       StudyType?              @relation(fields: [studyTypeId], references: [id])
+  tasks           Task[]
+  customFieldValues OrderCustomFieldValue[]
+  comments        Comment[]
+  attachments     Attachment[]
+  subscriptions   OrderSubscription[]
+  auditLogs       AuditLog[]
+  notifications   Notification[]
+  relationshipsFrom OrderRelationship[]   @relation("FromOrder")
+  relationshipsTo   OrderRelationship[]   @relation("ToOrder")
+
+  @@index([createdById])
+  @@index([assignedToId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+enum OrderStatus {
+  WAITING_FOR_SAMPLES
+  SAMPLES_RECEIVED
+  IN_PROGRESS
+  AWAITING_FURTHER_INSTRUCTIONS
+  COMPLETED
+  CANCELLED
+}
+
+model OrderCustomFieldValue {
+  id          String   @id @default(cuid())
+  orderId     String
+  fieldId     String
+  value       String
+  actualValue String?
+
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  field       CustomField  @relation(fields: [fieldId], references: [id])
+
+  @@unique([orderId, fieldId])
+}
+
+model Task {
+  id            String   @id @default(cuid())
+  orderId       String
+  taskTypeId    String
+  assignedToId  String?
+  displayOrder  Int
+  required      Boolean  @default(false)
+  status        TaskStatus @default(PENDING)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  order         Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  taskType      TaskType  @relation(fields: [taskTypeId], references: [id])
+  assignedTo    User?     @relation("AssignedTasks", fields: [assignedToId], references: [id])
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model OrderRelationship {
+  id              String   @id @default(cuid())
+  fromOrderId     String
+  toOrderId       String
+  relationshipType RelationshipType
+  createdAt       DateTime @default(now())
+
+  fromOrder       Order    @relation("FromOrder", fields: [fromOrderId], references: [id], onDelete: Cascade)
+  toOrder         Order    @relation("ToOrder", fields: [toOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([fromOrderId, toOrderId])
+}
+
+enum RelationshipType {
+  DUPLICATE
+  RELATED
+  FOLLOW_UP
+}
+
+// Communication models
+model Comment {
+  id        String   @id @default(cuid())
+  orderId   String
+  userId    String
+  content   String
+  createdAt DateTime @default(now())
+
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([orderId])
+}
+
+model Attachment {
+  id        String   @id @default(cuid())
+  orderId   String
+  filename  String
+  filepath  String
+  filesize  Int
+  mimetype  String
+  uploadedAt DateTime @default(now())
+
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model OrderSubscription {
+  id        String   @id @default(cuid())
+  orderId   String
+  userId    String
+  createdAt DateTime @default(now())
+
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, userId])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  orderId   String?
+  type      NotificationType
+  title     String
+  message   String
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order     Order?           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+}
+
+enum NotificationType {
+  ORDER_CREATED
+  ORDER_MODIFIED
+  ORDER_ASSIGNED
+  COMMENT_ADDED
+  FILE_ADDED
+  STATUS_CHANGED
+  TASK_ASSIGNED
+}
+
+// Audit logging
+model AuditLog {
+  id        String   @id @default(cuid())
+  orderId   String?
+  userId    String?
+  action    String
+  entity    String
+  entityId  String
+  details   String?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  order     Order?   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([orderId])
+  @@index([userId])
+  @@index([createdAt])
+}
